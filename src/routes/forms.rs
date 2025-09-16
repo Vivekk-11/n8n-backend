@@ -1,3 +1,4 @@
+use axum::extract::Path;
 use axum::extract::rejection::JsonRejection;
 use axum::{
     Json,
@@ -100,5 +101,49 @@ pub async fn create_form(
             Json(json!({ "error": format!("db error: {}", e) })),
         )
             .into_response(),
+    }
+}
+
+pub async fn get_form(
+    Extension(pool): Extension<PgPool>,
+    Path(form_id): Path<uuid::Uuid>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let user_id = match get_user_from_headers(&headers) {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"status": "failed", "error": "You're not authorized!"})),
+            )
+                .into_response();
+        }
+    };
+
+    let query = r#"
+    SELECT id, workflow_id, schema, created_at, updated_at FROM forms WHERE id = $1 AND owner_id = $2
+    "#;
+
+    let form = sqlx::query_as::<_, FormResponse>(query)
+        .bind(form_id)
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await;
+
+    match form {
+        Ok(val) => {
+            return (
+                StatusCode::OK,
+                Json(json!({"status": "success", "form": val})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": "failed", "error": "Something went wrong!"})),
+            )
+                .into_response();
+        }
     }
 }
