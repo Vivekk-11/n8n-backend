@@ -1,8 +1,9 @@
 use crate::models::auth::{Claims};
 use std::env;
 use argon2::{Argon2, PasswordHasher, password_hash::SaltString};
+use axum::http::HeaderMap;
 use chrono::{Duration, Utc};
-use jsonwebtoken::{encode, EncodingKey, Header};
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use rand::thread_rng;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -63,4 +64,30 @@ pub fn create_jwt(user_id: Uuid) -> anyhow::Result<String> {
     )?;
 
     Ok(token)
+}
+
+fn decode_jwt_token(token: &str) -> Result<Uuid, anyhow::Error> {
+    let secret = env::var("JWT_SECRET").expect("jwt secret not found");
+    let token_data = decode::<Claims>(token, 
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &Validation::default())?;
+    
+    let sub = token_data.claims.sub;
+
+    Ok(Uuid::parse_str(&sub)?)
+}
+
+pub fn get_user_from_headers(headers: &HeaderMap) -> Result<Uuid, anyhow::Error> {
+   if let Some(cookie_val) = headers.get("cookie") {
+    if let Ok(s) = cookie_val.to_str() {
+        for part in s.split(";") {
+            let part = part.trim();
+            if let Some(val) = part.strip_prefix("token=") {
+                return decode_jwt_token(&val)
+            }
+        }
+    }
+   }
+
+    Err(anyhow::anyhow!("No Auth Token"))
 }

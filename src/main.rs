@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use std::env;
 use std::net::SocketAddr;
 
-use crate::routes::auth::handle_sign_in;
+use crate::routes::{auth::handle_sign_in, workflows::get_workflows};
 
 
 
@@ -26,6 +26,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/signin", post(handle_sign_in))
+        .route("/workflows", get(get_workflows))
         .layer(Extension(pool));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
