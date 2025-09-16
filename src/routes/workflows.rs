@@ -1,12 +1,17 @@
 use axum::{
     Extension, Json,
+    extract::rejection::JsonRejection,
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use serde_json::json;
 use sqlx::PgPool;
+use validator::Validate;
 
-use crate::{auth::get_user_from_headers, models::workflows::WorkflowSummary};
+use crate::{
+    auth::get_user_from_headers,
+    models::workflows::{CreateWorkflowRequest, WorkflowResponse, WorkflowSummary},
+};
 
 pub async fn get_workflows(
     Extension(pool): Extension<PgPool>,
@@ -44,6 +49,75 @@ pub async fn get_workflows(
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({"status": "failed", "error": "You're not authorized!"})),
+            )
+                .into_response();
+        }
+    }
+}
+
+pub async fn create_workflow(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    payload: Result<Json<CreateWorkflowRequest>, JsonRejection>,
+) -> impl IntoResponse {
+    let Json(payload) = match payload {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"status": "failed", "error":  "Invalid Request!"})),
+            )
+                .into_response();
+        }
+    };
+
+    if let Err(err) = payload.validate() {
+        let mut errors = serde_json::Map::new();
+        for (field, kind) in err.field_errors().iter() {
+            let msgs: Vec<String> = kind
+                .iter()
+                .map(|fe| {
+                    fe.message
+                        .clone()
+                        .map(|m| m.to_string())
+                        .unwrap_or_else(|| "invalid".into())
+                })
+                .collect();
+            errors.insert(field.to_string(), json!(msgs));
+        }
+        return (StatusCode::BAD_REQUEST, Json(json!({ "errors": errors }))).into_response();
+    }
+
+    let owner_id = match get_user_from_headers(&headers) {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"status": "failed", "error": "You're not authorized"})),
+            )
+                .into_response();
+        }
+    };
+
+    let q = r#"
+        INSERT INTO workflows (owner_id, name, definition)
+        VALUES ($1, $2, $3)
+        RETURNING id, name, created_at, updated_at, definition
+    "#;
+
+    match sqlx::query_as::<_, WorkflowResponse>(q)
+        .bind(owner_id)
+        .bind(payload.name)
+        .bind(&payload.workflow_json)
+        .fetch_one(&pool)
+        .await
+    {
+        Ok(wf) => (StatusCode::CREATED, Json(json!({ "workflow": wf }))).into_response(),
+        Err(err) => {
+            println!("Error: {}", err);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": "failed", "error":  "Something went wrong"})),
             )
                 .into_response();
         }
