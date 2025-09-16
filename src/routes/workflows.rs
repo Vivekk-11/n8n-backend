@@ -1,6 +1,6 @@
 use axum::{
     Extension, Json,
-    extract::rejection::JsonRejection,
+    extract::{Path, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
@@ -118,6 +118,50 @@ pub async fn create_workflow(
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"status": "failed", "error":  "Something went wrong"})),
+            )
+                .into_response();
+        }
+    }
+}
+
+pub async fn get_single_workflow(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Path(workflow_id): Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let user_id = match get_user_from_headers(&headers) {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"status": "failed", "error": "You're not authorized!"})),
+            )
+                .into_response();
+        }
+    };
+
+    let q = r#"
+    SELECT id, name, definition, created_at, updated_at FROM workflows WHERE id = $1 AND owner_id = $2
+    "#;
+
+    let workflow = sqlx::query_as::<_, WorkflowResponse>(q)
+        .bind(user_id)
+        .bind(workflow_id)
+        .fetch_one(&pool)
+        .await;
+
+    match workflow {
+        Ok(val) => {
+            return (
+                StatusCode::OK,
+                Json(json!({"status": "success", "workflow": val})),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": "failed", "error": "Something went wrong!"})),
             )
                 .into_response();
         }
