@@ -145,8 +145,92 @@ pub async fn get_single_workflow(
     "#;
 
     let workflow = sqlx::query_as::<_, WorkflowResponse>(q)
-        .bind(user_id)
         .bind(workflow_id)
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await;
+
+    match workflow {
+        Ok(val) => {
+            return (
+                StatusCode::OK,
+                Json(json!({"status": "success", "workflow": val})),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            println!("Error: {:?}", err);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": "failed", "error": "Something went wrong!"})),
+            )
+                .into_response();
+        }
+    }
+}
+
+pub async fn edit_workflow(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Path(workflow_id): Path<uuid::Uuid>,
+    payload: Result<Json<CreateWorkflowRequest>, JsonRejection>,
+) -> impl IntoResponse {
+    let Json(payload) = match payload {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"status": "failed", "error": "Invalid Body Request!"})),
+            )
+                .into_response();
+        }
+    };
+
+    if let Err(err) = payload.validate() {
+        let mut errors = serde_json::Map::new();
+        for (field, kind) in err.field_errors().iter() {
+            let msgs: Vec<String> = kind
+                .iter()
+                .map(|fe| {
+                    fe.message
+                        .clone()
+                        .map(|m| m.to_string())
+                        .unwrap_or_else(|| "invalid".into())
+                })
+                .collect();
+            errors.insert(field.to_string(), json!(msgs));
+        }
+        return (StatusCode::BAD_REQUEST, Json(json!({ "errors": errors }))).into_response();
+    }
+
+    let user_id = match get_user_from_headers(&headers) {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"status": "failed", "error": "You're not authorized!"})),
+            )
+                .into_response();
+        }
+    };
+
+    let mut definition = payload.workflow_json;
+    if definition.is_null() {
+        definition = json!({});
+    }
+
+    let query = r#"
+     UPDATE workflows
+        SET name = $1, definition = $2, updated_at = now()
+        WHERE id = $3 AND owner_id = $4
+        RETURNING id, name, definition, created_at, updated_at
+    "#;
+
+    let workflow = sqlx::query_as::<_, WorkflowResponse>(query)
+        .bind(payload.name)
+        .bind(definition)
+        .bind(workflow_id)
+        .bind(user_id)
         .fetch_one(&pool)
         .await;
 

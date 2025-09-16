@@ -1,9 +1,12 @@
-mod routes;
 mod auth;
 mod models;
+mod routes;
 use anyhow::Result;
 use axum::{
-    extract::{Extension}, response::{Json}, routing::{get, post}, Router
+    Router,
+    extract::Extension,
+    response::Json,
+    routing::{get, post},
 };
 use dotenvy::dotenv;
 use serde_json::json;
@@ -11,9 +14,10 @@ use sqlx::PgPool;
 use std::env;
 use std::net::SocketAddr;
 
-use crate::routes::{auth::handle_sign_in, workflows::{create_workflow, get_single_workflow, get_workflows}};
-
-
+use crate::routes::{
+    auth::handle_sign_in,
+    workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows},
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -27,7 +31,10 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/signin", post(handle_sign_in))
         .route("/workflows", get(get_workflows).post(create_workflow))
-        .route("/workflows/:id", get(get_single_workflow))
+        .route(
+            "/workflows/{id}",
+            get(get_single_workflow).put(edit_workflow),
+        )
         .layer(Extension(pool));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
@@ -49,4 +56,3 @@ async fn health(Extension(pool): Extension<PgPool>) -> Json<serde_json::Value> {
         Err(e) => Json(json!({ "status": "error", "db_error": format!("{}", e) })),
     }
 }
-
