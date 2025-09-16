@@ -17,7 +17,6 @@ pub async fn create_form(
     headers: HeaderMap,
     payload: Result<Json<CreateFormRequest>, JsonRejection>,
 ) -> impl IntoResponse {
-    // 1) Parse payload
     let Json(payload) = match payload {
         Ok(v) => v,
         Err(_) => {
@@ -29,7 +28,14 @@ pub async fn create_form(
         }
     };
 
-    // 2) Auth
+    if !payload.schema.is_object() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Schema must be a JSON object" })),
+        )
+            .into_response();
+    }
+
     let owner_id = match get_user_from_headers(&headers) {
         Ok(u) => u,
         Err(_) => {
@@ -41,7 +47,6 @@ pub async fn create_form(
         }
     };
 
-    // 3) Check workflow belongs to this user
     let wf_exists = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM workflows WHERE id = $1 AND owner_id = $2",
     )
@@ -68,7 +73,6 @@ pub async fn create_form(
         _ => {}
     }
 
-    // 4) Delete existing form for workflow (if any)
     if let Err(e) = sqlx::query("DELETE FROM forms WHERE workflow_id = $1")
         .bind(payload.workflow_id)
         .execute(&pool)
@@ -81,7 +85,6 @@ pub async fn create_form(
             .into_response();
     }
 
-    // 5) Insert new form
     let q = r#"
         INSERT INTO forms (owner_id, workflow_id, schema)
         VALUES ($1, $2, $3)
@@ -145,5 +148,70 @@ pub async fn get_form(
             )
                 .into_response();
         }
+    }
+}
+
+pub async fn update_form(
+    Extension(pool): Extension<PgPool>,
+    Path(form_id): Path<uuid::Uuid>,
+    headers: HeaderMap,
+    payload: Result<Json<CreateFormRequest>, JsonRejection>,
+) -> impl IntoResponse {
+    let Json(payload) = match payload {
+        Ok(v) => v,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Invalid request body" })),
+            )
+                .into_response();
+        }
+    };
+
+    if !payload.schema.is_object() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Schema must be a JSON object" })),
+        )
+            .into_response();
+    }
+
+    let owner_id = match get_user_from_headers(&headers) {
+        Ok(u) => u,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Unauthorized" })),
+            )
+                .into_response();
+        }
+    };
+
+    let q = r#"
+        UPDATE forms
+        SET schema = $1, workflow_id = $2, updated_at = now()
+        WHERE id = $3 AND owner_id = $4
+        RETURNING id, workflow_id, schema, created_at, updated_at
+    "#;
+
+    match sqlx::query_as::<_, FormResponse>(q)
+        .bind(payload.schema)
+        .bind(payload.workflow_id)
+        .bind(form_id)
+        .bind(owner_id)
+        .fetch_optional(&pool)
+        .await
+    {
+        Ok(Some(form)) => (StatusCode::OK, Json(json!(form))).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Form not found or not owned by user" })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("db error: {}", e) })),
+        )
+            .into_response(),
     }
 }

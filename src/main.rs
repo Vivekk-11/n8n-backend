@@ -15,7 +15,9 @@ use std::env;
 use std::net::SocketAddr;
 
 use crate::routes::{
-    auth::handle_sign_in, forms::{create_form, get_form}, workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows}
+    auth::handle_sign_in,
+    forms::{create_form, get_form, update_form},
+    workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows},
 };
 
 #[tokio::main]
@@ -35,7 +37,7 @@ async fn main() -> Result<()> {
             get(get_single_workflow).put(edit_workflow),
         )
         .route("/form", post(create_form))
-        .route("/form/{form_id}", get(get_form))
+        .route("/form/{form_id}", get(get_form).put(update_form))
         .layer(Extension(pool));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
