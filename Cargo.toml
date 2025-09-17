@@ -18,3 +18,4 @@ sqlx = { version = "0.8.6", features = ["postgres", "runtime-tokio-rustls", "mac
 tokio = { version = "1.47.1", features = ["full"] }
 uuid = { version = "1.8", features = ["v4", "serde"] }
 validator = { version = "0.20.0", features = ["derive"] }
+html-escape = "0.2.13"
