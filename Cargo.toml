@@ -20,3 +20,5 @@ uuid = { version = "1.8", features = ["v4", "serde"] }
 validator = { version = "0.20.0", features = ["derive"] }
 html-escape = "0.2.13"
 serde_urlencoded = "0.7.1"
+tower-http = { version = "0.6.6", features = ["cors"] }
+tower = "0.5.2"

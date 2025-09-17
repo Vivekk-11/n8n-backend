@@ -11,8 +11,10 @@ use axum::{
 use dotenvy::dotenv;
 use serde_json::json;
 use sqlx::PgPool;
-use std::env;
+use std::{env, time::Duration};
 use std::net::SocketAddr;
+use tower_http::cors::{Any, CorsLayer};
+use tower::ServiceBuilder;
 
 use crate::routes::{
     auth::handle_sign_in, credentials::{create_credentials, get_all_credentials, update_credentials}, forms::{create_form, get_form, update_form}, webhook::{form_submit, send_html_form}, workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows}
@@ -25,6 +27,12 @@ async fn main() -> Result<()> {
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL not found!");
 
     let pool = PgPool::connect(&database_url).await?;
+
+    let cors = CorsLayer::new()
+            .allow_origin(Any)
+            .allow_headers(Any)
+            .allow_methods(Any)
+            .max_age(Duration::from_secs(3600));
 
     let app = Router::new()
         .route("/health", get(health))
@@ -40,7 +48,8 @@ async fn main() -> Result<()> {
         .route("/forms/{form_id}/submit", post(form_submit))
         .route("/credentials", post(create_credentials).get(get_all_credentials))
         .route("/credentials/{credential_id}", put(update_credentials))
-        .layer(Extension(pool));
+        .layer(Extension(pool))
+        .layer(ServiceBuilder::new().layer(cors));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
 
