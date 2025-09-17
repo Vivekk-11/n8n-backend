@@ -15,10 +15,7 @@ use std::env;
 use std::net::SocketAddr;
 
 use crate::routes::{
-    auth::handle_sign_in,
-    forms::{create_form, get_form, update_form},
-    webhook::{form_submit, send_html_form},
-    workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows},
+    auth::handle_sign_in, credentials::create_credentials, forms::{create_form, get_form, update_form}, webhook::{form_submit, send_html_form}, workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows}
 };
 
 #[tokio::main]
@@ -41,6 +38,7 @@ async fn main() -> Result<()> {
         .route("/form/{form_id}", get(get_form).put(update_form))
         .route("/webhook/{workflow_id}", get(send_html_form))
         .route("/forms/{form_id}/submit", post(form_submit))
+        .route("/credentials", post(create_credentials))
         .layer(Extension(pool));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
