@@ -17,7 +17,7 @@ use crate::routes::{
     credentials::{create_credentials, delete_credentials, get_all_credentials, update_credentials},
     forms::{create_form, get_form, update_form},
     webhook::{form_submit, send_html_form},
-    workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows},
+    workflows::{create_workflow, delete_workflow, edit_workflow, get_single_workflow, get_workflows},
 };
 
 #[tokio::main]
@@ -30,7 +30,7 @@ async fn main() -> Result<()> {
 
     let cors = CorsLayer::new()
         .allow_origin(HeaderValue::from_static("http://localhost:3001"))
-        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::OPTIONS])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::OPTIONS, Method::DELETE])
         .allow_headers([CONTENT_TYPE, AUTHORIZATION, ACCEPT])
         .allow_credentials(true);
 
@@ -40,7 +40,7 @@ async fn main() -> Result<()> {
         .route("/workflows", get(get_workflows).post(create_workflow))
         .route(
             "/workflows/{id}",
-            get(get_single_workflow).put(edit_workflow),
+            get(get_single_workflow).put(edit_workflow).delete(delete_workflow),
         )
         .route("/form", post(create_form))
         .route("/form/{form_id}", get(get_form).put(update_form))

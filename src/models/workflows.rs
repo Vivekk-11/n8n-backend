@@ -14,7 +14,7 @@ pub struct WorkflowSummary {
 
 #[derive(Debug, Serialize, Deserialize, Validate)]
 pub struct CreateWorkflowRequest {
-    #[validate(length(min = 5, max = 10, message = "Invalid name"))]
+    #[validate(length(min = 1, max = 12, message = "Invalid name"))]
     pub name: String,
 
     #[serde(default)]

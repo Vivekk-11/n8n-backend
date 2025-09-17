@@ -19,7 +19,6 @@ pub async fn get_workflows(
 ) -> impl IntoResponse {
     match get_user_from_headers(&headers) {
         Ok(val) => {
-            println!("UserId: {}", val);
             let workflows = sqlx::query_as::<_, WorkflowSummary>(
                 r#"
                  SELECT id, owner_id, name, created_at, updated_at FROM workflows WHERE owner_id = $1 ORDER by created_at DESC
@@ -243,6 +242,54 @@ pub async fn edit_workflow(
                 .into_response();
         }
         Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": "failed", "error": "Something went wrong!"})),
+            )
+                .into_response();
+        }
+    }
+}
+
+pub async fn delete_workflow(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Path(workflow_id): Path<uuid::Uuid>,
+) -> impl IntoResponse {
+
+    let user_id = match get_user_from_headers(&headers) {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"status": "failed", "error": "You're not authorized!"})),
+            )
+                .into_response();
+        }
+    };
+
+    let query = r#"
+     DELETE FROM workflows
+        WHERE id = $1::uuid AND owner_id = $2::uuid
+        RETURNING id
+    "#;
+
+    let workflow = sqlx::query_scalar::<_, uuid::Uuid>(query)
+        .bind(workflow_id)
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await;
+
+    match workflow {
+        Ok(_) => {
+            return (
+                StatusCode::OK,
+                Json(json!({"status": "success"})),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            println!("error: {:?}", err);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"status": "failed", "error": "Something went wrong!"})),
