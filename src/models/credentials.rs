@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{prelude::FromRow, Type};
 use uuid::Uuid;
@@ -21,5 +22,7 @@ pub struct CredentialResponse {
     pub cred_type: CredentialType,
     pub value: String,
     pub id: uuid::Uuid,
-    pub owner_id: Uuid
+    pub owner_id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
