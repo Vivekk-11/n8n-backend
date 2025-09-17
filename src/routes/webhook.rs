@@ -1,6 +1,14 @@
+use std::collections::HashMap;
+
 use crate::models::webhook::WebhookFormResponse;
-use axum::{Extension, Json, extract::Path, http::StatusCode, response::Html};
-use serde_json::json;
+use axum::{
+    Extension, Json,
+    body::Bytes,
+    extract::Path,
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse},
+};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 pub async fn send_html_form(
@@ -52,97 +60,43 @@ pub async fn send_html_form(
         border-radius: 10px;
         box-shadow: 0 4px 10px rgba(0,0,0,0.1);
     }
-    
-      .checkbox-wrapper-1 *,
-  .checkbox-wrapper-1 ::after,
-  .checkbox-wrapper-1 ::before {
-    box-sizing: border-box;
-  }
-
-  .checkbox-wrapper-1 { position: relative; display: inline-flex; align-items: center; }
-
-  .checkbox-wrapper-1 input[type=\"checkbox\"].substituted {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-  margin: 0;
-  padding: 0;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  border: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  }
-
-  .checkbox-wrapper-1 input[type=\"checkbox\"].substituted + label:before {
-  content: \"\";
-  display: inline-block;
-  vertical-align: top;
-  height: 1.15em;
-  width: 1.15em;
-  margin-right: 0.6em;
-  color: rgba(0, 0, 0, 0.275);
-  border: solid 0.06em;
-  box-shadow: 0 0 0.04em, 0 0.06em 0.16em -0.03em inset, 0 0 0 0.07em transparent inset;
-  border-radius: 0.2em;
-  background: white;
-  background-size: 0;
-  will-change: color, border, background, background-size, box-shadow;
-  transform: translate3d(0, 0, 0);
-  transition: color 0.1s, border 0.1s, background 0.15s, box-shadow 0.1s;
-  }
-
-  .checkbox-wrapper-1 [type=checkbox].substituted:enabled:active + label:before,
-  .checkbox-wrapper-1 [type=checkbox].substituted:enabled + label:active:before {
-    box-shadow: 0 0 0.04em, 0 0.06em 0.16em -0.03em transparent inset, 0 0 0 0.07em rgba(0, 0, 0, 0.1) inset;
-    background-color: #f0f0f0;
-  }
-  .checkbox-wrapper-1 input[type=\"checkbox\"].substituted:checked + label:before {
-  background-color: #3B99FC;
-  background-size: 0.75em;
-  color: rgba(0, 0, 0, 0.075);
+    .checkbox-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  cursor: pointer;
 }
 
-  .checkbox-wrapper-1 [type=checkbox].substituted:checked:enabled:active + label:before,
-  .checkbox-wrapper-1 [type=checkbox].substituted:checked:enabled + label:active:before {
-    background-color: #0a7ffb;
-    color: rgba(0, 0, 0, 0.275);
-  }
-  .checkbox-wrapper-1 [type=checkbox].substituted:focus + label:before {
-    box-shadow: 0 0 0.04em, 0 0.06em 0.16em -0.03em transparent inset, 0 0 0 0.07em rgba(0, 0, 0, 0.1) inset, 0 0 0 3.3px rgba(65, 159, 255, 0.55), 0 0 0 5px rgba(65, 159, 255, 0.3);
-  }
-  .checkbox-wrapper-1 [type=checkbox].substituted:focus:active + label:before,
-  .checkbox-wrapper-1 [type=checkbox].substituted:focus + label:active:before {
-    box-shadow: 0 0 0.04em, 0 0.06em 0.16em -0.03em transparent inset, 0 0 0 0.07em rgba(0, 0, 0, 0.1) inset, 0 0 0 3.3px rgba(65, 159, 255, 0.55), 0 0 0 5px rgba(65, 159, 255, 0.3);
-  }
-  .checkbox-wrapper-1 [type=checkbox].substituted:disabled + label:before {
-    opacity: 0.5;
-  }
+.checkbox-wrapper input[type=\"checkbox\"] {
+  display: none; /* hide native */
+}
 
-  .checkbox-wrapper-1 [type=checkbox].substituted.dark + label:before {
-    color: rgba(255, 255, 255, 0.275);
-    background-color: #222;
-    background-image: url('data:image/svg+xml;charset=UTF-8,<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" xml:space=\"preserve\" fill=\"rgba(34, 34, 34, 0.999)\" viewBox=\"0 0 9 9\"><rect x=\"0\" y=\"4.3\" transform=\"matrix(-0.707 -0.7072 0.7072 -0.707 0.5891 10.4702)\" width=\"4.3\" height=\"1.6\" /><rect x=\"2.2\" y=\"2.9\" transform=\"matrix(-0.7071 0.7071 -0.7071 -0.7071 12.1877 2.9833)\" width=\"6.1\" height=\"1.7\" /></svg>');
-  }
-  .checkbox-wrapper-1 [type=checkbox].substituted.dark:enabled:active + label:before,
-  .checkbox-wrapper-1 [type=checkbox].substituted.dark:enabled + label:active:before {
-    background-color: #444;
-    box-shadow: 0 0 0.04em, 0 0.06em 0.16em -0.03em transparent inset, 0 0 0 0.07em rgba(255, 255, 255, 0.1) inset;
-  }
-  .checkbox-wrapper-1 [type=checkbox].substituted.dark:checked + label:before {
-    background-color: #a97035;
-    color: rgba(255, 255, 255, 0.075);
-  }
-  .checkbox-wrapper-1 [type=checkbox].substituted.dark:checked:enabled:active + label:before,
-  .checkbox-wrapper-1 [type=checkbox].substituted.dark:checked:enabled + label:active:before {
-    background-color: #c68035;
-    color: rgba(0, 0, 0, 0.275);
-  }
-  .checkbox-wrapper-1 [type=checkbox].substituted + label {
-    -webkit-user-select: none;
-    user-select: none;
-  }
+.checkbox-custom {
+  width: 18px;
+  height: 18px;
+  border: 2px solid #4f46e5;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.checkbox-wrapper input[type=\"checkbox\"]:checked + .checkbox-custom {
+  background: #4f46e5;
+}
+
+.checkbox-custom::after {
+  content: \"✓\";
+  color: white;
+  font-size: 14px;
+  display: none;
+}
+
+.checkbox-wrapper input[type=\"checkbox\"]:checked + .checkbox-custom::after {
+  display: block;
+}
 
     h1 {
         text-align: center;
@@ -211,10 +165,13 @@ pub async fn send_html_form(
                 }
                 "checkbox" => {
                     html.push_str(&format!(
-                        "<div class=\"checkbox-wrapper-1\">
-                        <input {req} id=\"{label}\" class=\"substituted\" type=\"checkbox\" aria-hidden=true hidden=true />
-                        <label for=\"{label}\">{label}</label>
-                        </div>",
+                        "
+                        <label class=\"checkbox-wrapper\">
+                        <input {req} type=\"checkbox\" name=\"{label}\" id=\"{label}\" value=\"1\">
+                        <span class=\"checkbox-custom\"></span>
+                        <span>{label}</span>
+                        </label>
+                        ",
                         req = if required { "required" } else { "" }
                     ));
                 }
@@ -252,4 +209,124 @@ pub async fn send_html_form(
     html.push_str("</form></body></html>");
 
     Ok(Html(html))
+}
+
+pub async fn form_submit(
+    Path(form_id): Path<uuid::Uuid>,
+    headers: HeaderMap,
+    Extension(pool): Extension<PgPool>,
+    body: Bytes,
+) -> impl IntoResponse {
+    let q = "SELECT id, schema FROM forms WHERE id = $1 LIMIT 1";
+    let form_row = match sqlx::query_as::<_, WebhookFormResponse>(q)
+        .bind(form_id)
+        .fetch_optional(&pool)
+        .await
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "form not found" })),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Something went wrong" })),
+            )
+                .into_response();
+        }
+    };
+
+    let content_type = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+
+    let parsed_json: Value = if content_type.starts_with("application/json") {
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(v) => v,
+            Err(_) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid json" })),
+                )
+                    .into_response();
+            }
+        }
+    } else if content_type.starts_with("application/x-www-form-urlencoded")
+        || content_type.starts_with("text/plain")
+    {
+        match serde_urlencoded::from_bytes::<HashMap<String, String>>(&body) {
+            Ok(map) => {
+                let mut m = Map::new();
+                for (k, v) in map {
+                    m.insert(k, Value::String(v));
+                }
+                Value::Object(m)
+            }
+            Err(_) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid form data" })),
+                )
+                    .into_response();
+            }
+        }
+    } else {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(json!({ "error": "unsupported content-type" })),
+        )
+            .into_response();
+    };
+
+    let submission_map = match parsed_json {
+        Value::Object(m) => m,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "submission must be an object" })),
+            )
+                .into_response();
+        }
+    };
+
+    if let Some(fields) = form_row.schema.get("fields").and_then(|v| v.as_array()) {
+        for f in fields {
+            if let (Some(label), Some(required)) = (
+                f.get("label").and_then(|v| v.as_str()),
+                f.get("required").and_then(|v| v.as_bool()),
+            ) {
+                if required {
+                    let ok = submission_map
+                        .get(label)
+                        .map(|val| match val {
+                            Value::String(s) => !s.trim().is_empty(),
+                            _ => true,
+                        })
+                        .unwrap_or(false);
+
+                    if !ok {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({ "error": format!("missing required field: {}", label) })),
+                        )
+                            .into_response();
+                    }
+                }
+            }
+        }
+    }
+
+    println!(
+        "Received submission for form {}: {:?}",
+        form_id,
+        Value::Object(submission_map.clone())
+    );
+
+    (StatusCode::OK, Json(json!({ "status": "ok" }))).into_response()
 }
