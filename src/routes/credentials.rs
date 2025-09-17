@@ -40,13 +40,13 @@ pub async fn create_credentials(
     };
 
     let query = r#"
-        INSERT INTO credentials (type, value, owner_id)
+        INSERT INTO credentials (cred_type, value, owner_id)
         VALUES ($1, $2, $3)
-        RETURNING id, type, value, owner_id, created_at, updated_at
+        RETURNING id, cred_type, value, owner_id, created_at, updated_at
     "#;
 
     let res = sqlx::query_as::<_, CredentialResponse>(query)
-        .bind(payload.c_type)
+        .bind(payload.cred_type)
         .bind(payload.value)
         .bind(user_id)
         .fetch_one(&pool)
@@ -142,27 +142,73 @@ pub async fn update_credentials(
     };
 
     let query = r#"
-    UPDATE credentials SET type = $1, value = $2, updated_at = now()
-    WHERE id = $3 AND owner_id = $4
-    RETURNING id, type, value, created_at, updated_at
+    UPDATE credentials SET cred_type = $1, value = $2, updated_at = now()
+    WHERE id = $3::uuid AND owner_id = $4::uuid
+    RETURNING id, cred_type, value, created_at, updated_at, owner_id
     "#;
 
     let res = sqlx::query_as::<_, CredentialResponse>(query)
-    .bind(payload.c_type)
-    .bind(payload.value)
-    .bind(credential_id)
-    .bind(user_id)
-    .fetch_one(&pool)
-    .await;
+        .bind(payload.cred_type)
+        .bind(payload.value)
+        .bind(credential_id)
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await;
 
     match res {
-        Ok(val) => return (
-            StatusCode::OK,
-            Json(json!({"status": "success", "credential": val}))
-        ).into_response(),
-        Err(_) => return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"status": "error", "error": "Something went wrong"}))
-        ).into_response()
+        Ok(val) => {
+            return (
+                StatusCode::OK,
+                Json(json!({"status": "success", "credential": val})),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            println!("error: {:?}", err);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": "error", "error": "Something went wrong"})),
+            )
+                .into_response();
+        }
+    }
+}
+
+pub async fn delete_credentials(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Path(credential_id): Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let user_id = match get_user_from_headers(&headers) {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"status": "failed", "error": "You're not authorized!"})),
+            )
+                .into_response();
+        }
+    };
+
+    let query = r#"
+    DELETE FROM credentials WHERE id = $1::uuid AND owner_id = $2 RETURNING id
+    "#;
+
+    let res = sqlx::query_scalar::<_, uuid::Uuid>(query)
+        .bind(credential_id)
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await;
+
+    match res {
+        Ok(_) => return (StatusCode::OK, Json(json!({"status": "success"}))).into_response(),
+        Err(err) => {
+            println!("ERROR: {:?}", err);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": "error", "error": "Something went wrong"})),
+            )
+                .into_response();
+        }
     }
 }

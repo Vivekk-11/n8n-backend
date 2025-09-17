@@ -14,7 +14,7 @@ use tower_http::cors::CorsLayer;
 
 use crate::routes::{
     auth::handle_sign_in,
-    credentials::{create_credentials, get_all_credentials, update_credentials},
+    credentials::{create_credentials, delete_credentials, get_all_credentials, update_credentials},
     forms::{create_form, get_form, update_form},
     webhook::{form_submit, send_html_form},
     workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows},
@@ -50,7 +50,7 @@ async fn main() -> Result<()> {
             "/credentials",
             post(create_credentials).get(get_all_credentials),
         )
-        .route("/credentials/{credential_id}", put(update_credentials))
+        .route("/credentials/{credential_id}", put(update_credentials).delete(delete_credentials))
         .layer(cors)
         .layer(Extension(pool));
 

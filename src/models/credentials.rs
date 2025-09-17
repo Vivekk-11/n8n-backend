@@ -13,7 +13,7 @@ pub enum CredentialType {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct CreateCredentialsRequest {
-    pub c_type: CredentialType,
+    pub cred_type: CredentialType,
     pub value: String,
 }
 
