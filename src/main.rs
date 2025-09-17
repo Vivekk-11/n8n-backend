@@ -3,21 +3,21 @@ mod models;
 mod routes;
 use anyhow::Result;
 use axum::{
-    Router,
-    extract::Extension,
-    response::Json,
-    routing::{get, post, put},
+    extract::Extension, http::{header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE}, HeaderValue, Method}, response::Json, routing::{get, post, put}, Router
 };
 use dotenvy::dotenv;
 use serde_json::json;
 use sqlx::PgPool;
-use std::{env, time::Duration};
+use std::env;
 use std::net::SocketAddr;
-use tower_http::cors::{Any, CorsLayer};
-use tower::ServiceBuilder;
+use tower_http::cors::CorsLayer;
 
 use crate::routes::{
-    auth::handle_sign_in, credentials::{create_credentials, get_all_credentials, update_credentials}, forms::{create_form, get_form, update_form}, webhook::{form_submit, send_html_form}, workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows}
+    auth::handle_sign_in,
+    credentials::{create_credentials, get_all_credentials, update_credentials},
+    forms::{create_form, get_form, update_form},
+    webhook::{form_submit, send_html_form},
+    workflows::{create_workflow, edit_workflow, get_single_workflow, get_workflows},
 };
 
 #[tokio::main]
@@ -29,10 +29,10 @@ async fn main() -> Result<()> {
     let pool = PgPool::connect(&database_url).await?;
 
     let cors = CorsLayer::new()
-            .allow_origin(Any)
-            .allow_headers(Any)
-            .allow_methods(Any)
-            .max_age(Duration::from_secs(3600));
+        .allow_origin(HeaderValue::from_static("http://localhost:3001"))
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::OPTIONS])
+        .allow_headers([CONTENT_TYPE, AUTHORIZATION, ACCEPT])
+        .allow_credentials(true);
 
     let app = Router::new()
         .route("/health", get(health))
@@ -46,10 +46,13 @@ async fn main() -> Result<()> {
         .route("/form/{form_id}", get(get_form).put(update_form))
         .route("/webhook/{workflow_id}", get(send_html_form))
         .route("/forms/{form_id}/submit", post(form_submit))
-        .route("/credentials", post(create_credentials).get(get_all_credentials))
+        .route(
+            "/credentials",
+            post(create_credentials).get(get_all_credentials),
+        )
         .route("/credentials/{credential_id}", put(update_credentials))
-        .layer(Extension(pool))
-        .layer(ServiceBuilder::new().layer(cors));
+        .layer(cors)
+        .layer(Extension(pool));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
 

@@ -1,5 +1,5 @@
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
-use axum::{extract::rejection::JsonRejection, http::{HeaderMap, StatusCode}, response::IntoResponse, Extension, Json};
+use axum::{extract::rejection::JsonRejection, http::{StatusCode}, response::IntoResponse, Extension, Json};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -72,12 +72,7 @@ pub async fn handle_sign_in(
                 match create_jwt(existing_id).map(|t| t) {
                     Ok(token) => {
                         let body = json!({ "status": "exists", "token": token.clone() });
-                        let mut headers = HeaderMap::new();
-                        let cookie_value =
-                            format!("token={}; HttpOnly; Secure; Path=/; Max-Age=604800", token);
-                        headers.insert("Set-Cookie", cookie_value.parse().expect("valid cookie"));
-
-                        (StatusCode::OK, (headers, Json(body))).into_response()
+                        (StatusCode::OK, (Json(body))).into_response()
                     }
                     Err(_) => (
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -97,11 +92,7 @@ pub async fn handle_sign_in(
             Ok(token) => {
                 let body = json!({"status": "success", "token": token.clone()});
 
-                let mut headers = HeaderMap::new();
-                let cookie_value = format!("token={}; HttpOnly; Secure; Path=/; Max-Age=604800", token);
-                headers.insert("Set-Cookie", cookie_value.parse().expect("valid cookie"));
-
-                (StatusCode::CREATED, (headers, Json(body))).into_response()
+                (StatusCode::CREATED, (Json(body))).into_response()
             }
 
             Err(_) => (
