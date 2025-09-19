@@ -4,13 +4,16 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
+use serde_json::Value as JsonValue;
 use serde_json::json;
+use sqlx::Error as SqlxError;
 use sqlx::PgPool;
+use sqlx::types::Json as SqlxJson;
 use validator::Validate;
 
 use crate::{
     auth::get_user_from_headers,
-    models::workflows::{CreateWorkflowRequest, WorkflowResponse, WorkflowSummary},
+    models::workflows::{CreateWorkflowRequest, Workflow, WorkflowResponse, WorkflowSummary},
 };
 
 pub async fn get_workflows(
@@ -98,22 +101,39 @@ pub async fn create_workflow(
         }
     };
 
+    let name = payload.name;
+    let nodes = payload.nodes;
+    let edges = payload.edges;
+
     let q = r#"
-        INSERT INTO workflows (owner_id, name, definition)
-        VALUES ($1, $2, $3)
-        RETURNING id, name, created_at, updated_at, definition
+        INSERT INTO workflows (owner_id, name, nodes, edges)
+        VALUES ($1, $2, $3::jsonb, $4::jsonb)
+        RETURNING id, name, created_at, updated_at, nodes, edges
     "#;
 
-    match sqlx::query_as::<_, WorkflowResponse>(q)
+    match sqlx::query_as::<_, Workflow>(q)
         .bind(owner_id)
-        .bind(payload.name)
-        .bind(&payload.workflow_json)
+        .bind(name)
+        .bind(SqlxJson(nodes))
+        .bind(SqlxJson(edges))
         .fetch_one(&pool)
         .await
     {
-        Ok(wf) => (StatusCode::CREATED, Json(json!({ "workflow": wf }))).into_response(),
+        Ok(row) => {
+            let resp = WorkflowResponse {
+                id: row.id,
+                name: row.name,
+                nodes: row.nodes.0,
+                edges: row.edges.0,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                form_data: None,
+            };
+
+            (StatusCode::CREATED, Json(json!({ "workflow": resp }))).into_response()
+        }
         Err(err) => {
-            println!("Error: {}", err);
+            println!("Error, {:?}", err);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"status": "failed", "error":  "Something went wrong"})),
@@ -140,32 +160,72 @@ pub async fn get_single_workflow(
     };
 
     let q = r#"
-    SELECT id, name, definition, created_at, updated_at FROM workflows WHERE id = $1 AND owner_id = $2
+    SELECT id, name, nodes, edges, created_at, updated_at
+    FROM workflows
+    WHERE id = $1 AND owner_id = $2
     "#;
 
-    let workflow = sqlx::query_as::<_, WorkflowResponse>(q)
+    let workflow_row_res = sqlx::query_as::<_, Workflow>(q)
         .bind(workflow_id)
         .bind(user_id)
         .fetch_one(&pool)
         .await;
 
-    match workflow {
-        Ok(val) => {
-            return (
-                StatusCode::OK,
-                Json(json!({"status": "success", "workflow": val})),
-            )
-                .into_response();
+    let workflow_row = match workflow_row_res {
+        Ok(r) => r,
+        Err(e) => match e {
+            SqlxError::RowNotFound => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"status": "failed", "error": "workflow not found"})),
+                )
+                    .into_response();
+            }
+            _ => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"status": "failed", "error": "Something went wrong!"})),
+                )
+                    .into_response();
+            }
+        },
+    };
+
+    let mut resp: WorkflowResponse = workflow_row.into();
+
+    let form_q = r#"
+        SELECT schema
+        FROM forms
+        WHERE workflow_id = $1
+        ORDER BY created_at ASC
+        LIMIT 1
+    "#;
+
+    match sqlx::query_scalar::<_, JsonValue>(form_q)
+        .bind(workflow_id)
+        .fetch_optional(&pool)
+        .await
+    {
+        Ok(Some(schema_json)) => {
+            resp.form_data = Some(schema_json);
         }
-        Err(err) => {
-            println!("Error: {:?}", err);
+        Ok(None) => {
+            resp.form_data = None;
+        }
+        Err(_) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"status": "failed", "error": "Something went wrong!"})),
             )
                 .into_response();
         }
-    }
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({ "status": "success", "workflow": resp })),
+    )
+        .into_response()
 }
 
 pub async fn edit_workflow(
@@ -213,33 +273,66 @@ pub async fn edit_workflow(
         }
     };
 
-    let mut definition = payload.workflow_json;
-    if definition.is_null() {
-        definition = json!({});
-    }
+    let name = payload.name;
+    let nodes = payload.nodes;
+    let edges = payload.edges;
 
     let query = r#"
-     UPDATE workflows
-        SET name = $1, definition = $2, updated_at = now()
-        WHERE id = $3 AND owner_id = $4
-        RETURNING id, name, definition, created_at, updated_at
+        UPDATE workflows
+        SET name = $1, nodes = $2::jsonb, edges = $3::jsonb, updated_at = now()
+        WHERE id = $4 AND owner_id = $5
+        RETURNING id, name, nodes, edges, created_at, updated_at
     "#;
 
-    let workflow = sqlx::query_as::<_, WorkflowResponse>(query)
-        .bind(payload.name)
-        .bind(definition)
+    let db_res = sqlx::query_as::<_, Workflow>(query)
+        .bind(name)
+        .bind(SqlxJson(nodes))
+        .bind(SqlxJson(edges))
         .bind(workflow_id)
         .bind(user_id)
         .fetch_one(&pool)
         .await;
 
-    match workflow {
-        Ok(val) => {
-            return (
-                StatusCode::OK,
-                Json(json!({"status": "success", "workflow": val})),
-            )
-                .into_response();
+    let db_row = match db_res {
+        Ok(r) => r,
+        Err(e) => match e {
+            SqlxError::RowNotFound => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"status": "failed", "error": "workflow not found"})),
+                )
+                    .into_response();
+            }
+            _ => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"status": "failed", "error": "Something went wrong!"})),
+                )
+                    .into_response();
+            }
+        },
+    };
+
+    let mut resp: WorkflowResponse = db_row.into(); // requires impl From<Workflow> for WorkflowResponse
+
+    let form_q = r#"
+        SELECT schema
+        FROM forms
+        WHERE workflow_id = $1
+        ORDER BY created_at ASC
+        LIMIT 1
+    "#;
+
+    match sqlx::query_scalar::<_, JsonValue>(form_q)
+        .bind(workflow_id)
+        .fetch_optional(&pool)
+        .await
+    {
+        Ok(Some(schema)) => {
+            resp.form_data = Some(schema);
+        }
+        Ok(None) => {
+            resp.form_data = None;
         }
         Err(_) => {
             return (
@@ -249,6 +342,12 @@ pub async fn edit_workflow(
                 .into_response();
         }
     }
+
+    (
+        StatusCode::OK,
+        Json(json!({ "status": "success", "workflow": resp })),
+    )
+        .into_response()
 }
 
 pub async fn delete_workflow(
@@ -256,7 +355,6 @@ pub async fn delete_workflow(
     headers: HeaderMap,
     Path(workflow_id): Path<uuid::Uuid>,
 ) -> impl IntoResponse {
-
     let user_id = match get_user_from_headers(&headers) {
         Ok(val) => val,
         Err(_) => {
@@ -282,11 +380,7 @@ pub async fn delete_workflow(
 
     match workflow {
         Ok(_) => {
-            return (
-                StatusCode::OK,
-                Json(json!({"status": "success"})),
-            )
-                .into_response();
+            return (StatusCode::OK, Json(json!({"status": "success"}))).into_response();
         }
         Err(err) => {
             println!("error: {:?}", err);
