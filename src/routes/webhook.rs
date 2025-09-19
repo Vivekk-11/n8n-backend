@@ -180,7 +180,7 @@ pub async fn send_html_form(
                         "email" => "email",
                         "password" => "password",
                         "number" => "number",
-                        "date" => "date",
+                        "text" => "text",
                         _ => "text",
                     };
                     html.push_str(&format!(

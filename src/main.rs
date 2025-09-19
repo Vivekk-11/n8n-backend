@@ -44,7 +44,7 @@ async fn main() -> Result<()> {
         )
         .route("/form", post(create_form))
         .route("/form/{form_id}", get(get_form).put(update_form))
-        .route("/webhook/{workflow_id}", get(send_html_form))
+        .route("/form/user/{workflow_id}", get(send_html_form))
         .route("/forms/{form_id}/submit", post(form_submit))
         .route(
             "/credentials",
