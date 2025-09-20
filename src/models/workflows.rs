@@ -21,7 +21,8 @@ pub enum NodeType {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Email {
-    pub to: String,
+    pub from: String,
+    pub to: Option<String>,
     pub subject: JsonValue,
     pub text: JsonValue,
 }
@@ -37,6 +38,11 @@ pub struct Telegram {
 pub struct Position {
     pub x: f64,
     pub y: f64,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Measured {
+    pub height: u64,
+    pub width: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -58,6 +64,9 @@ pub struct NodeData {
 pub struct Node {
     pub id: String,
     pub position: Position,
+    pub measured: Measured,
+    pub dragging: Option<bool>,
+    pub selected: Option<bool>,
     pub data: NodeData,
 }
 
