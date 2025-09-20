@@ -1,9 +1,17 @@
 mod auth;
+mod send;
 mod models;
 mod routes;
 use anyhow::Result;
 use axum::{
-    extract::Extension, http::{header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE}, HeaderValue, Method}, response::Json, routing::{get, post, put}, Router
+    Router,
+    extract::Extension,
+    http::{
+        HeaderValue, Method,
+        header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
+    },
+    response::Json,
+    routing::{get, post, put},
 };
 use dotenvy::dotenv;
 use serde_json::json;
@@ -12,12 +20,19 @@ use std::env;
 use std::net::SocketAddr;
 use tower_http::cors::CorsLayer;
 
-use crate::routes::{
-    auth::handle_sign_in,
-    credentials::{create_credentials, delete_credentials, get_all_credentials, update_credentials},
-    forms::{create_form, get_form, update_form},
-    webhook::{form_submit, send_html_form},
-    workflows::{create_workflow, delete_workflow, edit_workflow, get_single_workflow, get_workflows},
+use crate::{
+    send::{send_email, send_telegram},
+    routes::{
+        auth::handle_sign_in,
+        credentials::{
+            create_credentials, delete_credentials, get_all_credentials, update_credentials,
+        },
+        forms::{create_form, get_form, update_form},
+        webhook::{form_submit, send_html_form},
+        workflows::{
+            create_workflow, delete_workflow, edit_workflow, get_single_workflow, get_workflows,
+        },
+    },
 };
 
 #[tokio::main]
@@ -30,7 +45,13 @@ async fn main() -> Result<()> {
 
     let cors = CorsLayer::new()
         .allow_origin(HeaderValue::from_static("http://localhost:3001"))
-        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::OPTIONS, Method::DELETE])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::OPTIONS,
+            Method::DELETE,
+        ])
         .allow_headers([CONTENT_TYPE, AUTHORIZATION, ACCEPT])
         .allow_credentials(true);
 
@@ -40,7 +61,9 @@ async fn main() -> Result<()> {
         .route("/workflows", get(get_workflows).post(create_workflow))
         .route(
             "/workflows/{id}",
-            get(get_single_workflow).put(edit_workflow).delete(delete_workflow),
+            get(get_single_workflow)
+                .put(edit_workflow)
+                .delete(delete_workflow),
         )
         .route("/form", post(create_form))
         .route("/form/{form_id}", get(get_form).put(update_form))
@@ -50,11 +73,22 @@ async fn main() -> Result<()> {
             "/credentials",
             post(create_credentials).get(get_all_credentials),
         )
-        .route("/credentials/{credential_id}", put(update_credentials).delete(delete_credentials))
+        .route(
+            "/credentials/{credential_id}",
+            put(update_credentials).delete(delete_credentials),
+        )
         .layer(cors)
         .layer(Extension(pool));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
+
+    let _ = send_email(
+        "vivekchimnani4231@gmail.com",
+        "Something",
+        "Something something something",
+    ).await;
+
+    let _ = send_telegram().await;
 
     axum::serve(tokio::net::TcpListener::bind(addr).await.unwrap(), app)
         .await
