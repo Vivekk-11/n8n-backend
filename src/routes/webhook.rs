@@ -2,14 +2,13 @@ use std::collections::HashMap;
 
 use crate::{
     execution::queue_execution,
-    models::{execution::ExecutionStatus, webhook::WebhookFormResponse},
+    models::{
+        execution::{ExecutionStatus, TriggeredBy},
+        webhook::WebhookFormResponse, workflows::{NodeKind, NodeType, Workflow},
+    },
 };
 use axum::{
-    Extension, Json,
-    body::Bytes,
-    extract::Path,
-    http::{HeaderMap, StatusCode},
-    response::{Html, IntoResponse},
+    body::Bytes, extract::{Path, Query}, http::{HeaderMap, StatusCode}, response::{Html, IntoResponse}, Extension, Json
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -330,13 +329,13 @@ pub async fn form_submit(
     let payload = Value::Object(submission_map.clone());
 
     if let Err(e) = sqlx::query(
-        "INSERT INTO executions (id, workflow_id, status, payload, created_at)
+        "INSERT INTO executions (id, workflow_id, status, triggered_by, created_at)
          VALUES ($1, $2, $3, $4, now())",
     )
     .bind(execution_id)
     .bind(form_row.workflow_id)
     .bind(ExecutionStatus::PENDING)
-    .bind(&payload)
+    .bind(TriggeredBy::FORM)
     .execute(&pool)
     .await
     {
@@ -348,7 +347,14 @@ pub async fn form_submit(
             .into_response();
     }
 
-    if let Err(e) = queue_execution(execution_id, form_row.workflow_id, payload).await {
+    if let Err(e) = queue_execution(
+        execution_id,
+        form_row.workflow_id,
+        Some(payload),
+        TriggeredBy::FORM,
+    )
+    .await
+    {
         eprintln!("queue error: {:?}", e);
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -360,6 +366,110 @@ pub async fn form_submit(
     (
         StatusCode::OK,
         Json(json!({ "status": "ok", "execution_id": execution_id })),
+    )
+        .into_response()
+}
+
+pub async fn execute_workflow(
+    Path(workflow_id): Path<uuid::Uuid>,
+    Query(params): Query<HashMap<String, String>>,
+    Extension(pool): Extension<PgPool>,
+) -> impl IntoResponse {
+    let triggered_by = match params.get("trigger").map(|s| s.as_str()) {
+        Some("manual") => TriggeredBy::MANUAL,
+        _ => TriggeredBy::WEBHOOK,
+    };
+
+    let wf_row = match sqlx::query_as::<_, Workflow>(
+        "SELECT id, owner_id, name, nodes, edges, created_at, updated_at FROM workflows WHERE id = $1",
+    )
+    .bind(workflow_id)
+    .fetch_optional(&pool)
+    .await
+    {
+        Ok(Some(w)) => w,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "workflow not found" })),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "internal error" })),
+            )
+                .into_response();
+        }
+    };
+
+    let trigger_node_opt = wf_row
+        .nodes
+        .0
+        .iter()
+        .find(|node| matches!(node.data.kind, NodeKind::TRIGGER));
+
+    let trigger_node = match trigger_node_opt {
+        Some(n) => n,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "workflow has no trigger node" })),
+            )
+                .into_response();
+        }
+    };
+
+    if matches!(trigger_node.data.node_type, NodeType::FORM) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "workflow trigger is FORM and cannot be executed via this endpoint" })),
+        )
+            .into_response();
+    }
+
+    let execution_id = Uuid::new_v4();
+    if let Err(_) = sqlx::query(
+        "INSERT INTO executions (id, workflow_id, status, triggered_by, created_at)
+         VALUES ($1, $2, $3, $4, now())",
+    )
+    .bind(execution_id)
+    .bind(workflow_id)
+    .bind(ExecutionStatus::PENDING)
+    .bind(&triggered_by)
+    .execute(&pool)
+    .await
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "could not create execution" })),
+        )
+            .into_response();
+    }
+
+    if let Err(_) = queue_execution(execution_id, workflow_id, None, triggered_by.clone()).await {
+
+        let _ = sqlx::query("UPDATE executions SET status = $1, finished_at = now() WHERE id = $2")
+            .bind(ExecutionStatus::FAILED)
+            .bind(execution_id)
+            .execute(&pool)
+            .await;
+
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "could not enqueue execution" })),
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "execution_id": execution_id,
+            "status": "queued",
+            "triggered_by": format!("{:?}", triggered_by)
+        })),
     )
         .into_response()
 }

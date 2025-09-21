@@ -126,6 +126,7 @@ pub async fn create_workflow(
                 nodes: row.nodes.0,
                 edges: row.edges.0,
                 created_at: row.created_at,
+                owner_id: row.owner_id,
                 updated_at: row.updated_at,
                 form_data: None,
             };

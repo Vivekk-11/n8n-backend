@@ -104,6 +104,7 @@ pub struct WorkflowSummary {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WorkflowResponse {
     pub id: Uuid,
+    pub owner_id: Uuid,
     pub name: String,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
@@ -116,6 +117,7 @@ impl From<Workflow> for WorkflowResponse {
     fn from(row: Workflow) -> Self {
         WorkflowResponse {
             id: row.id,
+            owner_id: row.owner_id,
             name: row.name,
             nodes: row.nodes.0,
             edges: row.edges.0,

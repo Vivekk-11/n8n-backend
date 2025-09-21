@@ -26,7 +26,6 @@ pub struct Execution {
     pub form_submission_id: Option<Uuid>,
     pub status: ExecutionStatus,
     pub triggered_by: TriggeredBy,
-    pub payload: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,

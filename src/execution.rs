@@ -2,12 +2,11 @@ use std::{env, sync::Arc, time::Duration};
 
 use crate::models::{
     credentials::{CredentialResponse, CredentialType},
-    execution::ExecutionStatus,
+    execution::{ExecutionStatus, TriggeredBy},
     workflows::{NodeKind, NodeType, Workflow},
 };
 use crate::send::{send_email, send_telegram};
 use anyhow::Result;
-use chrono::Utc;
 use redis::{AsyncCommands, Client, aio::MultiplexedConnection};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -17,21 +16,32 @@ use uuid::Uuid;
 
 const MAX_CONCURRENCY: usize = 50;
 
-pub async fn queue_execution(execution_id: Uuid, workflow_id: Uuid, payload: Value) -> Result<()> {
-    let job = json!({
-        "execution_id": execution_id.to_string(),
-        "workflow_id": workflow_id.to_string(),
-        "payload": payload,
-    });
+pub async fn queue_execution(
+    execution_id: Uuid,
+    workflow_id: Uuid,
+    payload: Option<Value>,
+    triggered_by: TriggeredBy,
+) -> Result<()> {
+    let job = if matches!(triggered_by, TriggeredBy::FORM) {
+        json!({
+            "execution_id": execution_id.to_string(),
+            "workflow_id": workflow_id.to_string(),
+            "triggered_by": triggered_by,
+            "payload": payload,
+        })
+    } else {
+        json!({
+            "execution_id": execution_id.to_string(),
+            "workflow_id": workflow_id.to_string(),
+            "triggered_by": triggered_by,
+        })
+    };
 
     let job_str = serde_json::to_string(&job)?;
 
     let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1/".to_string());
-
     let client = Client::open(redis_url.as_str())?;
-
     let mut conn: MultiplexedConnection = client.get_multiplexed_async_connection().await?;
-
     let _: () = conn.lpush("executions", job_str).await?;
 
     Ok(())
@@ -114,6 +124,12 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
         .get("workflow_id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("missing workflow_id"))?;
+    let triggered_by: TriggeredBy = serde_json::from_value(
+        job.get("triggered_by")
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("missing triggered_by"))?,
+    )?;
+
     let payload = job.get("payload").cloned().unwrap_or(Value::Null);
 
     let execution_id = Uuid::parse_str(execution_id_str)?;
@@ -172,17 +188,28 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                             .to
                             .clone()
                             .or_else(|| {
-                                payload
-                                    .get("email")
-                                    .and_then(|v| v.as_str())
-                                    .map(|s| s.to_string())
+                                if matches!(triggered_by, TriggeredBy::FORM) {
+                                    payload
+                                        .get("email")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string())
+                                } else {
+                                    None
+                                }
                             })
                             .unwrap_or_default();
 
                         let subject_template = email_cfg.subject.to_string();
                         let body_template = email_cfg.text.to_string();
-                        let subject = render_simple_template(&subject_template, &payload, true);
-                        let body_html = render_simple_template(&body_template, &payload, true);
+
+                        let (subject, body_html) = if matches!(triggered_by, TriggeredBy::FORM) {
+                            (
+                                render_simple_template(&subject_template, &payload, true),
+                                render_simple_template(&body_template, &payload, true),
+                            )
+                        } else {
+                            (subject_template, body_template)
+                        };
 
                         let cred_opt = fetch_credential_for_owner(
                             &pool_for_job,
@@ -203,10 +230,9 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                             None => {
                                 let err_text = "EMAIL credential missing valid api_key".to_string();
                                 let _ = sqlx::query(
-                    "UPDATE executions SET status = $1, finished_at = now(), payload = $2 WHERE id = $4"
+                    "UPDATE executions SET status = $1, finished_at = now() WHERE id = $2"
                 )
                 .bind(ExecutionStatus::FAILED)
-                .bind(json!(node_results.clone()))
                 .bind(execution_id)
                 .execute(&pool_for_job)
                 .await;
@@ -239,7 +265,12 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                     if let Some(tg_cfg) = &node.data.telegram {
                         let chat_id = tg_cfg.chat_id.clone();
                         let template = tg_cfg.text.to_string();
-                        let text = render_simple_template(&template, &payload, true);
+
+                        let text = if matches!(triggered_by, TriggeredBy::FORM) {
+                            render_simple_template(&template, &payload, true)
+                        } else {
+                            template
+                        };
 
                         let cred_opt = fetch_credential_for_owner(
                             &pool_for_job,
@@ -262,9 +293,8 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                             Some(t) => t,
                             None => {
                                 let err_text = format!("no TELEGRAM token for owner {}", owner_id);
-                                let _ = sqlx::query("UPDATE executions SET status = $1, finished_at = now(), payload = $2 WHERE id = $3")
+                                let _ = sqlx::query("UPDATE executions SET status = $1, finished_at = now() WHERE id = $2")
                                     .bind(ExecutionStatus::FAILED)
-                                    .bind(json!(node_results.clone()))
                                     .bind(execution_id)
                                     .execute(&pool_for_job)
                                     .await;
@@ -306,32 +336,24 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                         .get("error")
                         .and_then(|v| v.as_str())
                         .unwrap_or("action failed");
-                    let _ = sqlx::query("UPDATE executions SET status = $1, finished_at = now(), payload = $2 WHERE id = $3")
-                        .bind(ExecutionStatus::FAILED)
-                        .bind(json!(node_results.clone()))
-                        .bind(execution_id)
-                        .execute(&pool_for_job)
-                        .await;
+                    let _ = sqlx::query(
+                        "UPDATE executions SET status = $1, finished_at = now() WHERE id = $2",
+                    )
+                    .bind(ExecutionStatus::FAILED)
+                    .bind(execution_id)
+                    .execute(&pool_for_job)
+                    .await;
                     return Err(anyhow::anyhow!("node failed: {}", err_text));
                 }
             }
         }
     }
 
-    let result_json = json!({
-        "nodes": node_results,
-        "payload": payload,
-        "completed_at": Utc::now(),
-    });
-
-    sqlx::query(
-        "UPDATE executions SET status = $1, finished_at = now(), payload = $2 WHERE id = $3",
-    )
-    .bind(ExecutionStatus::SUCCESS)
-    .bind(result_json)
-    .bind(execution_id)
-    .execute(&pool_for_job)
-    .await?;
+    sqlx::query("UPDATE executions SET status = $1, finished_at = now() WHERE id = $2")
+        .bind(ExecutionStatus::SUCCESS)
+        .bind(execution_id)
+        .execute(&pool_for_job)
+        .await?;
 
     Ok(())
 }
