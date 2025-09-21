@@ -27,7 +27,7 @@ use crate::{execution::start_workers, routes::{
         create_credentials, delete_credentials, get_all_credentials, update_credentials,
     },
     forms::{create_form, get_form, update_form},
-    webhook::{execute_workflow, form_submit, send_html_form},
+    webhook::{execute_workflow, form_submit, get_all_executions, send_html_form},
     workflows::{
         create_workflow, delete_workflow, edit_workflow, get_single_workflow, get_workflows,
     },
@@ -78,6 +78,7 @@ async fn main() -> Result<()> {
             "/credentials/{credential_id}",
             put(update_credentials).delete(delete_credentials),
         )
+        .route("/executions", get(get_all_executions))
         .layer(cors)
         .layer(Extension(pool));
 

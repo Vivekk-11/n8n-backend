@@ -1,14 +1,18 @@
 use std::collections::HashMap;
 
 use crate::{
-    execution::queue_execution,
-    models::{
-        execution::{ExecutionStatus, TriggeredBy},
-        webhook::WebhookFormResponse, workflows::{NodeKind, NodeType, Workflow},
-    },
+    auth::get_user_from_headers, execution::queue_execution, models::{
+        execution::{Execution, ExecutionStatus, TriggeredBy},
+        webhook::WebhookFormResponse,
+        workflows::{NodeKind, NodeType, Workflow},
+    }
 };
 use axum::{
-    body::Bytes, extract::{Path, Query}, http::{HeaderMap, StatusCode}, response::{Html, IntoResponse}, Extension, Json
+    Extension, Json,
+    body::Bytes,
+    extract::{Path, Query},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse},
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -220,7 +224,7 @@ pub async fn form_submit(
     Extension(pool): Extension<PgPool>,
     body: Bytes,
 ) -> impl IntoResponse {
-    let q = "SELECT id, schema FROM forms WHERE id = $1 LIMIT 1";
+    let q = "SELECT id, workflow_id, schema FROM forms WHERE id = $1 LIMIT 1";
     let form_row = match sqlx::query_as::<_, WebhookFormResponse>(q)
         .bind(form_id)
         .fetch_optional(&pool)
@@ -234,7 +238,8 @@ pub async fn form_submit(
             )
                 .into_response();
         }
-        Err(_) => {
+        Err(e) => {
+            eprintln!("db error fetching form: {:?}", e);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "error": "Something went wrong" })),
@@ -328,14 +333,43 @@ pub async fn form_submit(
     let execution_id = Uuid::new_v4();
     let payload = Value::Object(submission_map.clone());
 
+    let owner_id: Uuid =
+        match sqlx::query_scalar::<_, Uuid>("SELECT owner_id FROM workflows WHERE id = $1 LIMIT 1")
+            .bind(form_row.workflow_id)
+            .fetch_optional(&pool)
+            .await
+        {
+            Ok(Some(o)) => o,
+            Ok(None) => {
+                eprintln!(
+                    "workflow not found when creating execution for form {}",
+                    form_id
+                );
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "workflow not found" })),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                eprintln!("db error fetching workflow owner: {:?}", e);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "could not create execution" })),
+                )
+                    .into_response();
+            }
+        };
+
     if let Err(e) = sqlx::query(
-        "INSERT INTO executions (id, workflow_id, status, triggered_by, created_at)
-         VALUES ($1, $2, $3, $4, now())",
+        "INSERT INTO executions (id, workflow_id, status, triggered_by, owner_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, now())",
     )
     .bind(execution_id)
     .bind(form_row.workflow_id)
     .bind(ExecutionStatus::PENDING)
     .bind(TriggeredBy::FORM)
+    .bind(owner_id)
     .execute(&pool)
     .await
     {
@@ -356,6 +390,13 @@ pub async fn form_submit(
     .await
     {
         eprintln!("queue error: {:?}", e);
+
+        let _ = sqlx::query("UPDATE executions SET status = $1, finished_at = now() WHERE id = $2")
+            .bind(ExecutionStatus::FAILED)
+            .bind(execution_id)
+            .execute(&pool)
+            .await;
+
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": "could not enqueue execution" })),
@@ -431,13 +472,14 @@ pub async fn execute_workflow(
 
     let execution_id = Uuid::new_v4();
     if let Err(_) = sqlx::query(
-        "INSERT INTO executions (id, workflow_id, status, triggered_by, created_at)
-         VALUES ($1, $2, $3, $4, now())",
+        "INSERT INTO executions (id, workflow_id, status, triggered_by, owner_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, now())",
     )
     .bind(execution_id)
     .bind(workflow_id)
     .bind(ExecutionStatus::PENDING)
     .bind(&triggered_by)
+    .bind(wf_row.owner_id)
     .execute(&pool)
     .await
     {
@@ -449,7 +491,6 @@ pub async fn execute_workflow(
     }
 
     if let Err(_) = queue_execution(execution_id, workflow_id, None, triggered_by.clone()).await {
-
         let _ = sqlx::query("UPDATE executions SET status = $1, finished_at = now() WHERE id = $2")
             .bind(ExecutionStatus::FAILED)
             .bind(execution_id)
@@ -472,4 +513,42 @@ pub async fn execute_workflow(
         })),
     )
         .into_response()
+}
+
+pub async fn get_all_executions(
+    headers: HeaderMap,
+    Extension(pool): Extension<PgPool>,
+) -> impl IntoResponse {
+    let owner_id: Uuid = match get_user_from_headers(&headers) {
+        Ok(id) => id,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "unauthorized" })),
+            )
+                .into_response();
+        }
+    };
+
+    let rows = match sqlx::query_as::<_, Execution>(
+        "SELECT id, workflow_id, form_submission_id, owner_id, status, triggered_by, created_at, started_at, finished_at
+         FROM executions
+         WHERE owner_id = $1
+         ORDER BY created_at DESC"
+    )
+    .bind(owner_id)
+    .fetch_all(&pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "internal error" })),
+            )
+                .into_response();
+        }
+    };
+
+    (StatusCode::OK, Json(json!({ "executions": rows }))).into_response()
 }
