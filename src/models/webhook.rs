@@ -7,4 +7,5 @@ use uuid::Uuid;
 pub struct WebhookFormResponse {
     pub id: Uuid,
     pub schema: JsonValue,
+    pub workflow_id: Uuid,
 }

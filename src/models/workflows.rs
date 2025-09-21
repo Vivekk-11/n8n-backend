@@ -78,6 +78,7 @@ pub struct Workflow {
     pub edges: sqlx::types::Json<Vec<Edge>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub owner_id: Uuid
 }
 
 #[derive(Debug, Serialize, Deserialize, Validate)]

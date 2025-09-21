@@ -1,15 +1,8 @@
-use std::env;
-
-use anyhow::{Context, Ok, Result};
+use anyhow::{Ok, Result};
 use reqwest::Client;
 use serde_json::json;
 
-pub async fn send_email(to: &str, subject: &str, html_body: &str) -> Result<()> {
-    let api_key = env::var("SENDGRID_API_KEY").context("API Key not found!")?;
-    let from_email = env::var("FROM_EMAIL").context("From email not defined!")?;
-
-    println!("API KEY: {}", api_key);
-    println!("FROM EMAIL: {}", from_email);
+pub async fn send_email(to: &str, subject: &str, html_body: &str, from_email: &str, api_key: &str) -> Result<()> {
 
     let body = json!({
         "personalizations": [{
@@ -42,15 +35,12 @@ pub async fn send_email(to: &str, subject: &str, html_body: &str) -> Result<()> 
     }
 }
 
-pub async fn send_telegram() -> Result<()> {
-    let token = env::var("TELEGRAM_BOT_TOKEN")?;
-    let chat_id = env::var("TELEGRAM_CHAT_ID")?;
-
+pub async fn send_telegram(token: &str, chat_id: &str, text: &str) -> Result<()> {
     let url = format!("https://api.telegram.org/bot{}/sendMessage", token);
 
     let body = json!({
         "chat_id": chat_id,
-        "text": "FUCK YEAH!"
+        "text": text
     });
 
     let client = Client::new();

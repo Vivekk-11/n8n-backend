@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use crate::models::webhook::WebhookFormResponse;
+use crate::{
+    execution::queue_execution,
+    models::{execution::ExecutionStatus, webhook::WebhookFormResponse},
+};
 use axum::{
     Extension, Json,
     body::Bytes,
@@ -10,6 +13,7 @@ use axum::{
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 pub async fn send_html_form(
     Extension(pool): Extension<PgPool>,
@@ -322,11 +326,40 @@ pub async fn form_submit(
         }
     }
 
-    println!(
-        "Received submission for form {}: {:?}",
-        form_id,
-        Value::Object(submission_map.clone())
-    );
+    let execution_id = Uuid::new_v4();
+    let payload = Value::Object(submission_map.clone());
 
-    (StatusCode::OK, Json(json!({ "status": "ok" }))).into_response()
+    if let Err(e) = sqlx::query(
+        "INSERT INTO executions (id, workflow_id, status, payload, created_at)
+         VALUES ($1, $2, $3, $4, now())",
+    )
+    .bind(execution_id)
+    .bind(form_row.workflow_id)
+    .bind(ExecutionStatus::PENDING)
+    .bind(&payload)
+    .execute(&pool)
+    .await
+    {
+        eprintln!("insert execution error: {:?}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "could not create execution" })),
+        )
+            .into_response();
+    }
+
+    if let Err(e) = queue_execution(execution_id, form_row.workflow_id, payload).await {
+        eprintln!("queue error: {:?}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "could not enqueue execution" })),
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({ "status": "ok", "execution_id": execution_id })),
+    )
+        .into_response()
 }

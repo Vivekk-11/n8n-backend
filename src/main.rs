@@ -1,7 +1,8 @@
 mod auth;
-mod send;
+mod execution;
 mod models;
 mod routes;
+mod send;
 use anyhow::Result;
 use axum::{
     Router,
@@ -20,20 +21,17 @@ use std::env;
 use std::net::SocketAddr;
 use tower_http::cors::CorsLayer;
 
-use crate::{
-    send::{send_email, send_telegram},
-    routes::{
-        auth::handle_sign_in,
-        credentials::{
-            create_credentials, delete_credentials, get_all_credentials, update_credentials,
-        },
-        forms::{create_form, get_form, update_form},
-        webhook::{form_submit, send_html_form},
-        workflows::{
-            create_workflow, delete_workflow, edit_workflow, get_single_workflow, get_workflows,
-        },
+use crate::{execution::start_workers, routes::{
+    auth::handle_sign_in,
+    credentials::{
+        create_credentials, delete_credentials, get_all_credentials, update_credentials,
     },
-};
+    forms::{create_form, get_form, update_form},
+    webhook::{form_submit, send_html_form},
+    workflows::{
+        create_workflow, delete_workflow, edit_workflow, get_single_workflow, get_workflows,
+    },
+}};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -42,6 +40,8 @@ async fn main() -> Result<()> {
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL not found!");
 
     let pool = PgPool::connect(&database_url).await?;
+
+    start_workers(4, pool.clone()).await;
 
     let cors = CorsLayer::new()
         .allow_origin(HeaderValue::from_static("http://localhost:3001"))
@@ -81,14 +81,6 @@ async fn main() -> Result<()> {
         .layer(Extension(pool));
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
-
-    let _ = send_email(
-        "vivekchimnani4231@gmail.com",
-        "Something",
-        "Something something something",
-    ).await;
-
-    let _ = send_telegram().await;
 
     axum::serve(tokio::net::TcpListener::bind(addr).await.unwrap(), app)
         .await
