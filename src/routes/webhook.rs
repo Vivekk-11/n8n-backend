@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
 use crate::{
-    auth::get_user_from_headers, execution::queue_execution, models::{
+    auth::get_user_from_headers,
+    execution::queue_execution,
+    models::{
         execution::{Execution, ExecutionStatus, TriggeredBy},
         webhook::WebhookFormResponse,
         workflows::{NodeKind, NodeType, Workflow},
-    }
+    },
 };
 use axum::{
     Extension, Json,
@@ -531,10 +533,21 @@ pub async fn get_all_executions(
     };
 
     let rows = match sqlx::query_as::<_, Execution>(
-        "SELECT id, workflow_id, form_submission_id, owner_id, status, triggered_by, created_at, started_at, finished_at
-         FROM executions
-         WHERE owner_id = $1
-         ORDER BY created_at DESC"
+        r#"
+        SELECT 
+            e.id,
+            e.workflow_id,
+            w.name as workflow_name,
+            e.status,
+            e.triggered_by,
+            e.created_at,
+            e.started_at,
+            e.finished_at
+        FROM executions e
+        JOIN workflows w ON e.workflow_id = w.id
+        WHERE e.owner_id = $1
+        ORDER BY e.created_at DESC
+        "#,
     )
     .bind(owner_id)
     .fetch_all(&pool)
@@ -542,6 +555,7 @@ pub async fn get_all_executions(
     {
         Ok(r) => r,
         Err(e) => {
+            println!("Error: {:?}", e);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "error": "internal error" })),

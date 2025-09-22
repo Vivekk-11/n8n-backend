@@ -108,7 +108,7 @@ pub async fn create_workflow(
     let q = r#"
         INSERT INTO workflows (owner_id, name, nodes, edges)
         VALUES ($1, $2, $3::jsonb, $4::jsonb)
-        RETURNING id, name, created_at, updated_at, nodes, edges
+        RETURNING id, name, created_at, updated_at, nodes, edges, owner_id
     "#;
 
     match sqlx::query_as::<_, Workflow>(q)
