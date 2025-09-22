@@ -161,7 +161,7 @@ pub async fn get_single_workflow(
     };
 
     let q = r#"
-    SELECT id, name, nodes, edges, created_at, updated_at
+    SELECT id, name, nodes, edges, owner_id, created_at, updated_at
     FROM workflows
     WHERE id = $1 AND owner_id = $2
     "#;
@@ -183,6 +183,7 @@ pub async fn get_single_workflow(
                     .into_response();
             }
             _ => {
+                println!("Error: {:?}", e);
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({"status": "failed", "error": "Something went wrong!"})),
@@ -238,6 +239,7 @@ pub async fn edit_workflow(
     let Json(payload) = match payload {
         Ok(val) => val,
         Err(_) => {
+            println!("Payload: {:?}", payload);
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({"status": "failed", "error": "Invalid Body Request!"})),
@@ -282,7 +284,7 @@ pub async fn edit_workflow(
         UPDATE workflows
         SET name = $1, nodes = $2::jsonb, edges = $3::jsonb, updated_at = now()
         WHERE id = $4 AND owner_id = $5
-        RETURNING id, name, nodes, edges, created_at, updated_at
+        RETURNING id, name, nodes, edges, owner_id, created_at, updated_at
     "#;
 
     let db_res = sqlx::query_as::<_, Workflow>(query)

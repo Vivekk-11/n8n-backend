@@ -30,7 +30,6 @@ pub struct Email {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Telegram {
     pub chat_id: String,
-    pub subject: JsonValue,
     pub text: JsonValue,
 }
 
