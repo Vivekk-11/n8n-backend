@@ -2,35 +2,35 @@ use anyhow::{Ok, Result};
 use reqwest::Client;
 use serde_json::json;
 
-pub async fn send_email(to: &str, subject: &str, html_body: &str, from_email: &str, api_key: &str) -> Result<()> {
-
+pub async fn send_email(
+    to: &str,
+    subject: &str,
+    html_body: &str,
+    from_email: &str,
+    api_key: &str,
+) -> Result<()> {
     let body = json!({
-        "personalizations": [{
-            "to": [{ "email": to }],
-            "subject": subject
-        }],
-        "from": {"email": from_email},
-        "content": [{
-            "type": "text/html",
-            "value": html_body
-        }]
+        "from": from_email,
+        "to": [to],
+        "subject": subject,
+        "html": html_body
     });
 
     let client = Client::new();
 
     let res = client
-        .post("https://api.sendgrid.com/v3/mail/send")
-        .bearer_auth(&api_key)
+        .post("https://api.resend.com/emails")
+        .bearer_auth(api_key)
         .json(&body)
         .send()
         .await?;
 
     if res.status().is_success() {
-        println!("FUCKING SUCCESS!");
+        println!("Email sent successfully via Resend!");
         Ok(())
     } else {
         let err_text = res.text().await.unwrap_or_default();
-        println!("FUCKING FAILURE!, {:?}", err_text);
+        println!("FUCK! Error while sending the email: {:?}", err_text);
         Err(anyhow::anyhow!(err_text))
     }
 }

@@ -3,6 +3,7 @@ use std::{env, sync::Arc, time::Duration};
 use crate::models::{
     credentials::{CredentialResponse, CredentialType},
     execution::{ExecutionStatus, TriggeredBy},
+    webhook::WebhookFormResponse,
     workflows::{NodeKind, NodeType, Workflow},
 };
 use crate::send::{send_email, send_telegram};
@@ -161,6 +162,7 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
         Some(w) => w,
         None => {
             let err_text = format!("workflow not found: {}", workflow_id);
+            println!("ERROR: {}", err_text);
             let _ =
                 sqlx::query("UPDATE executions SET status = $1, finished_at = now() WHERE id = $2")
                     .bind(ExecutionStatus::FAILED)
@@ -184,20 +186,28 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                 NodeType::EMAIL => {
                     if let Some(email_cfg) = &node.data.email {
                         let from_addr = email_cfg.from.clone();
-                        let to = email_cfg
-                            .to
-                            .clone()
-                            .or_else(|| {
-                                if matches!(triggered_by, TriggeredBy::FORM) {
-                                    payload
-                                        .get("email")
-                                        .and_then(|v| v.as_str())
-                                        .map(|s| s.to_string())
-                                } else {
-                                    None
+                        let to = if matches!(triggered_by, TriggeredBy::FORM) {
+                            match extract_email_from_form_by_workflow(
+                                &pool_for_job,
+                                workflow_id,
+                                &payload,
+                            )
+                            .await?
+                            {
+                                Some(e) => e,
+                                None => {
+                                    let err_text = "No email found in form payload".to_string();
+                                    eprintln!("ERROR: {}", err_text);
+                                    "".to_string()
                                 }
-                            })
-                            .unwrap_or_default();
+                            }
+                        } else {
+                            if let Some(v) = &email_cfg.to {
+                                v.clone()
+                            } else {
+                                "".to_string()
+                            }
+                        };
 
                         let subject_template = email_cfg.subject.to_string();
                         let body_template = email_cfg.text.to_string();
@@ -217,18 +227,16 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                             CredentialType::EMAIL,
                         )
                         .await?;
-                        let api_key_opt = cred_opt.as_ref().and_then(|c| {
-                            serde_json::from_str::<Value>(&c.value).ok().and_then(|j| {
-                                j.get("api_key")
-                                    .and_then(|v| v.as_str())
-                                    .map(|s| s.to_string())
-                            })
-                        });
+
+                        let api_key_opt = cred_opt
+                            .as_ref()
+                            .and_then(|c| extract_credential_key(&c.value, "api_key"));
 
                         let api_key = match api_key_opt {
                             Some(k) => k,
                             None => {
                                 let err_text = "EMAIL credential missing valid api_key".to_string();
+                                println!("ERROR: {} {:?}", err_text, api_key_opt);
                                 let _ = sqlx::query(
                     "UPDATE executions SET status = $1, finished_at = now() WHERE id = $2"
                 )
@@ -242,7 +250,13 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
 
                         match tokio::time::timeout(
                             Duration::from_secs(15),
-                            send_email(&to, &subject, &body_html, &from_addr, &api_key),
+                            send_email(
+                                &to,
+                                serde_json::from_str(&subject)?,
+                                serde_json::from_str(&body_html)?,
+                                &from_addr,
+                                &api_key,
+                            ),
                         )
                         .await
                         {
@@ -278,21 +292,16 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                             CredentialType::TELEGRAM,
                         )
                         .await?;
-                        let bot_token = cred_opt.as_ref().and_then(|c| {
-                            serde_json::from_str::<Value>(&c.value)
-                                .ok()
-                                .and_then(|j| {
-                                    j.get("token")
-                                        .and_then(|v| v.as_str())
-                                        .map(|s| s.to_string())
-                                })
-                                .or_else(|| Some(c.value.clone()))
-                        });
 
-                        let bot_token = match bot_token {
+                        let bot_token_opt = cred_opt
+                            .as_ref()
+                            .and_then(|c| extract_credential_key(&c.value, "token"));
+
+                        let bot_token = match bot_token_opt {
                             Some(t) => t,
                             None => {
                                 let err_text = format!("no TELEGRAM token for owner {}", owner_id);
+                                println!("ERROR: {}", err_text);
                                 let _ = sqlx::query("UPDATE executions SET status = $1, finished_at = now() WHERE id = $2")
                                     .bind(ExecutionStatus::FAILED)
                                     .bind(execution_id)
@@ -304,7 +313,7 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
 
                         match tokio::time::timeout(
                             Duration::from_secs(10),
-                            send_telegram(&bot_token, &chat_id, &text),
+                            send_telegram(&bot_token, &chat_id, serde_json::from_str(&text)?),
                         )
                         .await
                         {
@@ -336,6 +345,7 @@ pub async fn process_job(job: Value, pool_for_job: PgPool) -> Result<()> {
                         .get("error")
                         .and_then(|v| v.as_str())
                         .unwrap_or("action failed");
+                    println!("ERROR {}", err_text);
                     let _ = sqlx::query(
                         "UPDATE executions SET status = $1, finished_at = now() WHERE id = $2",
                     )
@@ -412,4 +422,65 @@ pub fn render_simple_template(template: &str, payload: &Value, empty_on_missing:
         }
     })
     .into_owned()
+}
+
+fn extract_credential_key(value: &str, key: &str) -> Option<String> {
+    if let Ok(json) = serde_json::from_str::<Value>(value) {
+        if let Some(s) = json.get(key).and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+
+    let raw = value.trim();
+    if !raw.is_empty() {
+        return Some(raw.to_string());
+    }
+
+    None
+}
+
+pub async fn extract_email_from_form_by_workflow(
+    pool: &PgPool,
+    workflow_id: uuid::Uuid,
+    payload: &Value,
+) -> anyhow::Result<Option<String>> {
+    let schema_opt = sqlx::query_as::<_, WebhookFormResponse>(
+        r#"
+        SELECT schema, id, workflow_id FROM forms WHERE workflow_id = $1
+        ORDER BY created_at DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(workflow_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let schema = match schema_opt {
+        Some(s) => s.schema,
+        None => return Ok(None),
+    };
+
+    let fields = match schema.get("fields").and_then(|v| v.as_array()) {
+        Some(arr) => arr,
+        None => return Ok(None),
+    };
+
+    for field in fields {
+        let ftype = field.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if ftype.eq_ignore_ascii_case("email") {
+            if let Some(label) = field.get("label").and_then(|v| v.as_str()) {
+                if let Some(val) = payload.get(label).and_then(|v| v.as_str()) {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        return Ok(Some(trimmed.to_string()));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(None)
 }

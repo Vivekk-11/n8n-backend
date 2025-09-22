@@ -12,7 +12,7 @@ pub enum ExecutionStatus {
 }
 
 #[derive(Debug, Serialize, Deserialize, sqlx::Type, Clone)]
-#[sqlx(type_name = "execution_status", rename_all = "UPPERCASE")]
+#[sqlx(type_name = "triggered_by", rename_all = "UPPERCASE")]
 pub enum TriggeredBy {
     MANUAL,
     FORM,
@@ -23,7 +23,6 @@ pub enum TriggeredBy {
 pub struct Execution {
     pub id: Uuid,
     pub workflow_id: Uuid,
-    pub form_submission_id: Option<Uuid>,
     pub status: ExecutionStatus,
     pub triggered_by: TriggeredBy,
     pub created_at: DateTime<Utc>,

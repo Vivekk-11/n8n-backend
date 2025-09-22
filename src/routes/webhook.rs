@@ -25,7 +25,7 @@ pub async fn send_html_form(
     Path(workflow_id): Path<uuid::Uuid>,
 ) -> Result<Html<String>, (StatusCode, Json<serde_json::Value>)> {
     let form_query = r#"
-    SELECT id, schema FROM forms WHERE workflow_id = $1 LIMIT 1
+    SELECT id, workflow_id, schema FROM forms WHERE workflow_id = $1 LIMIT 1
     "#;
 
     let val = sqlx::query_as::<_, WebhookFormResponse>(form_query)
@@ -473,18 +473,19 @@ pub async fn execute_workflow(
     }
 
     let execution_id = Uuid::new_v4();
-    if let Err(_) = sqlx::query(
+    if let Err(e) = sqlx::query(
         "INSERT INTO executions (id, workflow_id, status, triggered_by, owner_id, created_at)
          VALUES ($1, $2, $3, $4, $5, now())",
     )
     .bind(execution_id)
     .bind(workflow_id)
     .bind(ExecutionStatus::PENDING)
-    .bind(&triggered_by)
+    .bind(triggered_by.clone())
     .bind(wf_row.owner_id)
     .execute(&pool)
     .await
     {
+        println!("Error: {:?}", e);
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": "could not create execution" })),
