@@ -8,13 +8,18 @@ pub async fn send_email(
     html_body: &str,
     from_email: &str,
     api_key: &str,
+    reply_to: Option<&str>,
 ) -> Result<()> {
-    let body = json!({
+    let mut body = json!({
         "from": from_email,
         "to": [to],
         "subject": subject,
         "html": html_body
     });
+
+    if let Some(r) = reply_to {
+        body["reply_to"] = json!(r);
+    }
 
     let client = Client::new();
 

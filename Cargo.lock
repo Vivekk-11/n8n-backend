@@ -1232,6 +1232,7 @@ dependencies = [
  "dotenvy",
  "html-escape",
  "jsonwebtoken",
+ "lazy_static",
  "password-hash",
  "rand",
  "redis",

@@ -2,9 +2,12 @@ use std::collections::HashMap;
 
 use crate::{
     auth::get_user_from_headers,
-    execution::queue_execution,
+    execution::{
+        extract_plus_token, get_workflow_nodes, lookup_reply_token, queue_execution,
+        queue_resume_execution,
+    },
     models::{
-        execution::{Execution, ExecutionStatus, TriggeredBy},
+        execution::{Execution, ExecutionStatus, PostmarkInbound, TriggeredBy},
         webhook::WebhookFormResponse,
         workflows::{NodeKind, NodeType, Workflow},
     },
@@ -543,7 +546,8 @@ pub async fn get_all_executions(
             e.triggered_by,
             e.created_at,
             e.started_at,
-            e.finished_at
+            e.finished_at,
+            e.owner_id
         FROM executions e
         JOIN workflows w ON e.workflow_id = w.id
         WHERE e.owner_id = $1
@@ -566,4 +570,128 @@ pub async fn get_all_executions(
     };
 
     (StatusCode::OK, Json(json!({ "executions": rows }))).into_response()
+}
+
+pub async fn inbound_handler(
+    Extension(pool): Extension<PgPool>,
+    Json(payload): Json<PostmarkInbound>,
+) -> () {
+    let to_field = if let Some(t) = payload.To.as_deref() {
+        t.to_string()
+    } else if let Some(vec) = payload.ToFull.as_ref() {
+        if let Some(first) = vec.get(0) {
+            first.Email.clone()
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    if to_field.is_empty() {
+        println!("No To field in payload");
+        return ();
+    }
+
+    let token = match extract_plus_token(&to_field) {
+        Some(v) => v,
+        None => {
+            println!("To field: {to_field}");
+            println!("No token found for this email!");
+            return ();
+        }
+    };
+
+    let token_row = match lookup_reply_token(&pool, &token).await {
+        Ok(opt) => opt,
+        Err(e) => {
+            println!("DB error looking up token: {}", e);
+            None
+        }
+    };
+
+    let token_row = match token_row {
+        Some(r) => r,
+        None => {
+            println!("No mapping found for token {}", token);
+            return ();
+        }
+    };
+
+    let nodes_opt = match get_workflow_nodes(&pool, token_row.workflow_id).await {
+        Ok(n) => n,
+        Err(e) => {
+            println!("Error loading workflow nodes: {}", e);
+            return ();
+        }
+    };
+
+    let nodes = match nodes_opt {
+        Some(n) => n,
+        None => {
+            println!("Workflow not found: {}", token_row.workflow_id);
+            return ();
+        }
+    };
+
+    let node_opt = nodes.into_iter().find(|n| n.id == token_row.node_id);
+
+    let node = match node_opt {
+        Some(n) => n,
+        None => {
+            println!(
+                "Node {} not found in workflow {}",
+                token_row.node_id, token_row.workflow_id
+            );
+            return ();
+        }
+    };
+
+    let should_receive = node.data.wait_for_reply.unwrap_or(false)
+        || node
+            .data
+            .email
+            .as_ref()
+            .and_then(|e| e.is_receive)
+            .unwrap_or(false);
+
+    if !should_receive {
+        println!("Node {} is not a receive node. Ignoring.", node.id);
+        return ();
+    }
+
+    let reply_text = payload
+        .StrippedTextReply
+        .as_ref()
+        .and_then(|s| {
+            if s.trim().is_empty() {
+                None
+            } else {
+                Some(s.as_str())
+            }
+        })
+        .map(|s| s.to_string())
+        .or_else(|| {
+            payload.TextBody.as_ref().and_then(|s| {
+                if s.trim().is_empty() {
+                    None
+                } else {
+                    Some(s.clone())
+                }
+            })
+        });
+
+    let reply_text = reply_text.unwrap_or_else(|| "<empty reply>".to_string());
+
+    if let Err(e) = queue_resume_execution(
+        token_row.execution_id,
+        token_row.workflow_id,
+        token_row.node_id,
+        reply_text,
+    )
+    .await {
+        println!("ERROR while calling the fucking queue execution function: {:?}", e)
+    };
+
+    ()
 }

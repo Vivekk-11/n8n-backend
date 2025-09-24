@@ -25,6 +25,7 @@ pub struct Email {
     pub to: Option<String>,
     pub subject: JsonValue,
     pub text: JsonValue,
+    pub is_receive: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -57,6 +58,7 @@ pub struct NodeData {
     pub node_type: NodeType,
     pub email: Option<Email>,
     pub telegram: Option<Telegram>,
+    pub wait_for_reply: Option<bool>
 }
 
 #[derive(Debug, Serialize, Deserialize)]

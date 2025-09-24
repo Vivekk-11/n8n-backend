@@ -22,15 +22,11 @@ use std::net::SocketAddr;
 use tower_http::cors::CorsLayer;
 
 use crate::{execution::start_workers, routes::{
-    auth::handle_sign_in,
-    credentials::{
+    auth::handle_sign_in, credentials::{
         create_credentials, delete_credentials, get_all_credentials, update_credentials,
-    },
-    forms::{create_form, get_form, update_form},
-    webhook::{execute_workflow, form_submit, get_all_executions, send_html_form},
-    workflows::{
+    }, execution::{execute_workflow, form_submit, get_all_executions, inbound_handler, send_html_form}, forms::{create_form, get_form, update_form}, workflows::{
         create_workflow, delete_workflow, edit_workflow, get_single_workflow, get_workflows,
-    },
+    }
 }};
 
 #[tokio::main]
@@ -79,6 +75,7 @@ async fn main() -> Result<()> {
             put(update_credentials).delete(delete_credentials),
         )
         .route("/executions", get(get_all_executions))
+        .route("/email/inbound", post(inbound_handler))
         .layer(cors)
         .layer(Extension(pool));
 

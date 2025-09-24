@@ -9,6 +9,7 @@ pub enum ExecutionStatus {
     RUNNING,
     SUCCESS,
     FAILED,
+    WAITING
 }
 
 #[derive(Debug, Serialize, Deserialize, sqlx::Type, Clone)]
@@ -16,7 +17,7 @@ pub enum ExecutionStatus {
 pub enum TriggeredBy {
     MANUAL,
     FORM,
-    WEBHOOK
+    WEBHOOK,
 }
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
@@ -28,5 +29,33 @@ pub struct Execution {
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
-    pub owner_id: Uuid
+    pub owner_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ToAddress {
+    pub Email: String,
+    pub Name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PostmarkInbound {
+    pub To: Option<String>,
+    pub ToFull: Option<Vec<ToAddress>>,
+    pub StrippedTextReply: Option<String>,
+    pub TextBody: Option<String>,
+}
+
+
+#[derive(serde::Serialize)]
+pub struct OkResp {
+    pub ok: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ReplyTokenRow {
+    pub execution_id: Uuid,
+    pub workflow_id: Uuid,
+    pub node_id: String,
+    pub token: String,
 }
